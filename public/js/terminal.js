@@ -78,6 +78,7 @@ function enter(data) {
   renderNav();
   renderAll();
   connect();
+  if (!localStorage.getItem('ibc_intro')) { localStorage.setItem('ibc_intro', '1'); setTimeout(showIntro, 400); }
 }
 
 function connect() {
@@ -151,7 +152,9 @@ function renderHead() {
   $('#meHead').style.setProperty('--dc', c);
   $('#meHead').innerHTML = `<div class="av">${esc(initials(me.name))}</div>
     <div class="t"><b>${esc(me.name)}</b><span>${esc(me.roleTitle)}</span></div>
+    <button class="help-btn" id="helpBtn" aria-label="Darslik — tushuntirish" title="Darslik">?</button>
     <div class="r" id="clk"><span class="mu">Soat</span><b id="clkV">--:--</b></div>`;
+  $('#helpBtn').addEventListener('click', showLesson);
   $('#lockdown').hidden = !M.config.lockdown;
   tick();
 }
@@ -190,8 +193,9 @@ function renderPage() {
   const g = new Set(M.granted);
   const P = $('#page');
   if (page === 'docs') {
-    P.innerHTML = `<h2 class="pt">Korporativ hujjatlar</h2>
-      <p class="hint">Hujjatni bosing va amalni tanlang. Ko'k harflar — lavozimingizga (RBAC) berilgan huquqlar: <b class="mono">O</b>'qish, <b class="mono">Z</b> o'zgartirish, <b class="mono">X</b> o'chirish, <b class="mono">U</b>lashish. Lekin rejimga qarab boshqa qoidalar ham ishlaydi!</p>
+    P.innerHTML = `<div class="mode-banner">${icon('shield')}<div><b>Hozirgi qoida: ${esc(M.config.modeTitle)}</b><span>Hujjatni bosing → amalni tanlang. Tizim ochadimi yoki yo'qmi — va NEGA — ko'rsatadi. <button class="lnk" id="docHelp">Darslik</button></span></div></div>
+      <h2 class="pt">Korporativ hujjatlar</h2>
+      <p class="hint">Yashil harflar — lavozimingizga berilgan huquqlar: <b class="mono">O</b>‘qish, <b class="mono">Z</b> o‘zgartirish, <b class="mono">X</b> o‘chirish, <b class="mono">U</b>lashish. Lekin rejimga qarab boshqa qoidalar ham tekshiriladi!</p>
       <div class="docs">${M.resources.map((r) => {
         const L = ['read', 'write', 'delete', 'share'].map((a, i) => `<i class="${g.has(`${r.id}:${a}`) ? 'y' : ''}">${'OZXU'[i]}</i>`).join('');
         const last = lastByRes[r.id];
@@ -260,6 +264,7 @@ function renderPage() {
 
 // To'lovni tasdiqlash
 $('#page').addEventListener('click', async (e) => {
+  if (e.target.closest('#docHelp')) { showLesson(); return; }
   const ap = e.target.closest('[data-approve]');
   if (ap) { const r = await authed(`/api/payments/${ap.dataset.approve}/approve`, { method: 'POST' }); openVerdict('To\'lovni tasdiqlash', r); return; }
   const atk = e.target.closest('[data-attack]');
@@ -330,19 +335,60 @@ function verdictHtml(r, act) {
   const d = r.data;
   if (r.status === 429) return `<div class="verdict no"><div class="vh">${icon('alert')} Juda tez!</div><div class="sm">${esc(d.message)}</div></div>`;
   if (!r.ok && d.allow === undefined) return `<div class="verdict no"><div class="vh">${icon('x')} Xato</div><div class="sm">${esc(d.message || '')}</div></div>`;
+  // Oddiy, jargonsiz bitta sabab (katta harflar bilan ko'rsatiladi)
+  const okReasons = d.checks.filter((c) => c.ok === true).map((c) => c.reason);
+  const failCheck = d.checks.find((c) => c.ok === false);
+  const plain = d.allow ? (okReasons[0] || 'Barcha qoidalar bajarildi') : (failCheck ? failCheck.reason : 'Qoidalardan biri bajarilmadi');
+  const detail = `<details class="why-d"><summary>Qoidalar qanday ishladi? ${icon('eye')}</summary><div class="why">${checksHtml(d.checks)}</div></details>`;
   if (d.allow) {
     const body = d.result?.kind === 'table'
       ? `<div class="doc-body"><table class="doc">${d.result.rows.map((row, i) => `<tr>${row.map((c) => (i ? `<td>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table></div><div class="watermark">${esc(M.me.name)} · ${new Date().toLocaleString('ru-RU')} · IBcorporation</div>`
-      : `<div class="sm">${esc(d.result?.text || '')}</div>`;
-    return `<div class="verdict ok"><div class="vh">${icon('check')} Ruxsat berildi</div>${body}
-      <p class="why-t">Nega ruxsat berildi?</p><div class="why">${checksHtml(d.checks)}</div></div>`;
+      : `<div class="sm result-msg">${esc(d.result?.text || '')}</div>`;
+    return `<div class="verdict ok"><div class="vh">${icon('check')} Ochildi!</div>
+      <p class="plain">${esc(plain)}</p>${body}${detail}</div>`;
   }
   const canReq = sheetRes && ['read', 'write', 'delete'].includes(act);
-  return `<div class="verdict no"><div class="vh">${icon('lock')} Rad etildi</div>
-    <div class="sm">Rejim: <b>${esc(d.mode === 'HYBRID' ? 'Gibrid' : d.mode)}</b> · hal qiluvchi model: <b>${esc(d.decisive || '')}</b></div>
-    <p class="why-t">Nega? — har bir tekshiruv</p><div class="why">${checksHtml(d.checks)}</div>
-    ${canReq ? `<div class="req" style="margin-top:12px"><input id="rqReason" type="text" maxlength="120" placeholder="Nima uchun kerak? (ixtiyoriy)"><button class="btn-pri" style="width:100%;margin-top:8px" data-request="${sheetRes}:${act}">${icon('hand')} Ruxsat so'rash (superadmindan)</button></div>` : ''}
+  return `<div class="verdict no"><div class="vh">${icon('lock')} Yopiq</div>
+    <p class="plain">${esc(plain)}</p>${detail}
+    ${canReq ? `<div class="req" style="margin-top:12px"><p class="sm mu" style="margin:0 0 6px">Agar bu sizga ish uchun kerak bo'lsa, superadmindan ruxsat so'rang:</p><input id="rqReason" type="text" maxlength="120" placeholder="Nima uchun kerak? (ixtiyoriy)"><button class="btn-pri" style="width:100%;margin-top:8px" data-request="${sheetRes}:${act}">${icon('hand')} Ruxsat so'rash</button></div>` : ''}
   </div>`;
+}
+
+// Kirishdagi qisqa tanishtiruv
+function showIntro() {
+  const me = M.me, c = deptCol(me.dept);
+  modal(`<div class="mh" style="border-bottom-color:${c}">
+      <div class="logo-mark" style="background:${c};color:#0a1020;border-radius:50%">${esc(initials(me.name))}</div>
+      <div><h2 style="font-size:22px">Salom, ${esc(me.name)}! 👋</h2><div class="mu sm">Siz — ${esc(me.roleTitle)}</div></div>
+      <button class="x btn-ghost" data-close aria-label="Yopish">×</button></div>
+    <div class="mb intro">
+      <p>Siz bugun <b>IBcorporation</b> kompaniyasiga ishga kirdingiz. Bu o'yin kompaniyalarda <b>"kim nimaga kira oladi?"</b> degan savol qanday hal qilinishini ko'rsatadi.</p>
+      <div class="intro-steps">
+        <div><span class="n">1</span><div><b>Hujjatlarni oching</b><p>O'qish, o'zgartirish, o'chirishga urinib ko'ring. Ba'zilari ochiladi, ba'zilari yo'q.</p></div></div>
+        <div><span class="n">2</span><div><b>"Nega?" ni o'qing</b><p>Har safar tizim nega ruxsat bergani yoki rad etganini oddiy tilda tushuntiradi.</p></div></div>
+        <div><span class="n">3</span><div><b>Boshqa ishlar</b><p>To'lov yarating, hujjat ulashing, xavfsizlik — parol va hatto hujum!</p></div></div>
+      </div>
+      <p class="mu sm">Yuqoridagi <b>?</b> tugmasi orqali istalgan vaqtda qisqa darslikni ochasiz.</p>
+      <button class="btn-pri big" data-close style="width:100%">Boshladik! 🚀</button>
+    </div>`, { wide: 540 });
+}
+
+// Darslik — modellar va tushunchalar soddagina
+const LESSONS = [
+  ['user', 'Lavozim qoidasi (RBAC)', 'Huquq lavozimga beriladi. Direktor ko\'p narsani ko\'radi, stajyor — ozini. Haqiqiy hayotda kompaniyalarning aksariyati shunday ishlaydi (masalan AD guruhlari, AWS rollari).'],
+  ['shield', 'Maxfiylik darajasi (MAC)', 'Har hujjatda yorliq bor: Ochiq → O\'ta maxfiy. Har xodimda ruxsat darajasi. Darajangiz past bo\'lsa, maxfiy hujjatni ko\'ra olmaysiz. Harbiy va davlat tizimlari shunday.'],
+  ['share', 'Egalik va ulashish (DAC)', 'Hujjat egasi uni kimga berishni o\'zi hal qiladi. Google Drive\'dagi "Share" tugmasi kabi. Kamchiligi: ulashilgan narsa nazoratdan chiqib ketishi mumkin.'],
+  ['clock', 'Sharoit (ABAC)', 'Qaror vaqt, joy va qurilmaga ham bog\'liq. Kechasi yoki kafedan, shaxsiy telefondan maxfiy hujjat ochilmaydi. Zamonaviy "Zero Trust" shunga asoslanadi.'],
+  ['zap', 'Gibrid (hammasi birga)', 'Haqiqiy kompaniya shunday: lavozim ruxsat beradi, lekin sharoit va maxfiylik cheklaydi. Qoidalardan bittasi "yo\'q" desa — natija ham "yo\'q".'],
+  ['key', 'Parol va MFA', 'Zaif parolni "parol tanlash" hujumi bilan topib bo\'ladi. Kuchli parol + ikki bosqichli tekshiruv (MFA) hisobni himoya qiladi. Xavfsizlik bo\'limida sinab ko\'ring.'],
+  ['cash', 'Vazifa taqsimoti (SoD)', 'To\'lovni yaratgan odam uni o\'zi tasdiqlay olmaydi — boshqa rahbar tasdiqlaydi. Bu firibgarlikning oldini oladi.'],
+];
+function showLesson() {
+  modal(`<div class="mh"><div class="logo-mark">IB</div><div><h2 style="font-size:20px">Darslik</h2><div class="mu sm">Kirish nazorati — sodda tilda</div></div><button class="x btn-ghost" data-close aria-label="Yopish">×</button></div>
+    <div class="mb lessons">
+      <p class="mu sm" style="margin-top:0">Hozirgi rejim: <b style="color:var(--brand2)">${esc(M.config.modeTitle)}</b>. Rejimni o'qituvchi katta ekrandan almashtiradi.</p>
+      ${LESSONS.map((l) => `<div class="lesson"><span class="li">${icon(l[0])}</span><div><b>${esc(l[1])}</b><p>${esc(l[2])}</p></div></div>`).join('')}
+    </div>`, { wide: 560 });
 }
 
 function openVerdict(title, r) {

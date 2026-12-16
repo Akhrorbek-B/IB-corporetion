@@ -91,3 +91,33 @@ h2.pt{font-size:20px;margin:18px 0 4px}
 .atk-recover{display:flex;flex-direction:column;gap:10px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.12);border-radius:16px;padding:16px}
 .atk-recover input{background:rgba(0,0,0,.4);border-color:rgba(255,255,255,.2);color:#fff;text-align:center;font-weight:700}
 .atk-tip{font-size:12px;color:#fca5a5;margin:12px 0 0}
+
+/* O'rgatuvchi qismlar */
+.help-btn{width:34px;height:34px;min-height:34px;padding:0;border-radius:50%;background:var(--pan2);border:1px solid var(--ln2);font-weight:800;font-size:17px;color:var(--brand2);flex:none}
+.help-btn:hover{background:var(--brand);color:#fff;border-color:var(--brand)}
+.me .r{margin-left:4px}
+.mode-banner{display:flex;gap:12px;align-items:flex-start;background:linear-gradient(135deg,rgba(59,130,246,.14),rgba(34,211,238,.08));border:1px solid var(--ln2);border-radius:16px;padding:14px;margin-bottom:4px}
+.mode-banner .ico{width:24px;height:24px;color:var(--brand2);flex:none;margin-top:2px}
+.mode-banner b{display:block;font-size:15px}
+.mode-banner span{font-size:13px;color:var(--mu);line-height:1.5}
+.lnk{background:none;border:0;padding:0;min-height:0;color:var(--brand2);font-weight:700;text-decoration:underline;font-size:13px;display:inline}
+.verdict .plain{font-size:17px;font-weight:700;line-height:1.35;margin:4px 0 12px}
+.verdict.ok .plain{color:#bbf7d0}.verdict.no .plain{color:#fecaca}
+.verdict .vh{font-size:22px}
+.result-msg{background:var(--bg2);border-radius:12px;padding:12px;font-size:15px}
+.why-d{margin-top:12px;border-top:1px solid var(--ln);padding-top:8px}
+.why-d summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--mu);list-style:none;display:flex;align-items:center;gap:6px;padding:6px 0;min-height:36px}
+.why-d summary::-webkit-details-marker{display:none}
+.why-d summary::before{content:'▸';transition:transform .2s;color:var(--brand2)}
+.why-d[open] summary::before{transform:rotate(90deg)}
+.why-d summary .ico{width:15px;height:15px}
+.intro p{font-size:15px;line-height:1.55}
+.intro-steps{display:flex;flex-direction:column;gap:12px;margin:16px 0}
+.intro-steps>div{display:flex;gap:12px;align-items:flex-start}
+.intro-steps .n{width:28px;height:28px;border-radius:50%;background:var(--brand);color:#fff;display:grid;place-items:center;font-weight:800;flex:none}
+.intro-steps b{font-size:15px}.intro-steps p{margin:2px 0 0;font-size:13px;color:var(--mu);line-height:1.45}
+.lessons{display:flex;flex-direction:column;gap:10px}
+.lesson{display:flex;gap:12px;align-items:flex-start;background:var(--bg2);border:1px solid var(--ln);border-radius:14px;padding:13px}
+.lesson .li{width:40px;height:40px;border-radius:11px;background:color-mix(in srgb,var(--brand) 18%,transparent);color:var(--brand2);display:grid;place-items:center;flex:none}
+.lesson .li .ico{width:21px;height:21px}
+.lesson b{font-size:15px}.lesson p{margin:3px 0 0;font-size:13px;color:var(--mu);line-height:1.5}

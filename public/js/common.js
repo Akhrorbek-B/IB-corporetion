@@ -79,11 +79,19 @@ function levelChip(n, levels) {
   return `<span class="chip" style="color:${LEVEL_COLORS[n]};border-color:${LEVEL_COLORS[n]}55">${esc(levels ? levels[n] : n)}</span>`;
 }
 
+// Model kodlarini oddiy, tushunarli nomlarga o'girish
+const MODEL_FRIENDLY = {
+  RBAC: 'Lavozim qoidasi', MAC: 'Maxfiylik darajasi', ABAC: 'Sharoit', DAC: 'Egalik va ulashish',
+  GLOBAL: 'Tizim holati', SoD: 'Vazifa taqsimoti', LIMIT: 'Summa chegarasi',
+  AUTH: 'Kirish tekshiruvi', SEC: 'Xavfsizlik', AUDIT: 'Jurnal', IGA: 'Hisob boshqaruvi',
+};
+const modelName = (m) => MODEL_FRIENDLY[m] || m;
+
 function checksHtml(checks) {
   return (checks || []).map((c) => {
     const st = c.ok === true ? 'ok' : c.ok === false ? 'no' : 'na';
     const mark = c.ok === true ? '✓' : c.ok === false ? '✕' : '–';
-    return `<div class="check"><span class="ck ${st}">${mark}</span><span class="m">${esc(c.model)}${c.rule ? ' · ' + esc(c.rule) : ''}</span><span class="sm">${esc(c.reason)}</span></div>`;
+    return `<div class="check"><span class="ck ${st}">${mark}</span><span class="m">${esc(modelName(c.model))}${c.rule ? ' · ' + esc(c.rule) : ''}</span><span class="sm">${esc(c.reason)}</span></div>`;
   }).join('');
 }
 
