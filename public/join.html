@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#060b17">
+<title>IBcorporation — xodim terminali</title>
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/css/terminal.css">
+</head>
+<body>
+
+<!-- 1. Ishga kirish -->
+<section id="joinView" class="screen" hidden>
+  <div class="join-hero">
+    <div class="logo"><div class="logo-mark">IB</div><div><b>IB<span>corporation</span></b><small>Xodimlar portali</small></div></div>
+    <h1>Xush kelibsiz!</h1>
+    <p class="mu">Siz bugun kompaniyamizga ishga kirdingiz. Ismingizni yozing — tizim sizga lavozimingizga mos huquqlarni beradi.</p>
+  </div>
+  <form id="joinForm" class="col" style="gap:14px">
+    <div id="rolePick"></div>
+    <label class="sm mu" for="nameIn">Ismingiz (taxallus)</label>
+    <input id="nameIn" type="text" maxlength="24" autocomplete="nickname" placeholder="Masalan: Aziz" required>
+    <button class="btn-pri big" type="submit" id="joinBtn">Ishga kirish</button>
+    <p id="joinErr" class="sm" style="color:#fca5a5;margin:0" role="alert"></p>
+  </form>
+</section>
+
+<!-- 2. Terminal -->
+<section id="termView" class="screen term" hidden>
+  <header class="me" id="meHead"></header>
+  <div id="lockdown" class="lockdown" hidden>LOCKDOWN — xavfsizlik incidenti. Tizim vaqtincha yopildi.</div>
+  <div class="ctx-bar" id="ctxBar"></div>
+  <main id="page"></main>
+  <nav class="bottom" id="bottomNav">
+    <button data-p="docs" aria-current="page"></button>
+    <button data-p="pay"></button>
+    <button data-p="share"></button>
+    <button data-p="me"></button>
+  </nav>
+</section>
+
+<!-- 3. Bloklangan -->
+<section id="blockedView" class="blocked" hidden>
+  <div class="lock-ico"></div>
+  <h1 id="blockedTitle">Hisobingiz bloklandi</h1>
+  <p id="blockedText">Siz ishdan bo'shatildingiz. Kirish tokeningiz qora ro'yxatga kiritildi va barcha sessiyalar uzildi.</p>
+  <div class="mono xs" id="blockedMeta"></div>
+  <button id="rejoin" class="btn-ghost" hidden>Qayta qo'shilish</button>
+</section>
+
+<!-- Natija paneli (bottom sheet) -->
+<div id="sheetBack" class="sheet-back" hidden></div>
+<section id="sheet" class="sheet" hidden aria-modal="true" role="dialog"></section>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/terminal.js"></script>
+</body>
+</html>

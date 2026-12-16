@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBcorporation — Xavfsizlik markazi (monitor)</title>
+<link rel="stylesheet" href="/css/app.css">
+<link rel="stylesheet" href="/css/monitor.css">
+</head>
+<body>
+
+<!-- PIN bilan kirish -->
+<section id="login" class="login" hidden>
+  <form id="loginForm" class="panel login-card">
+    <div class="logo"><div class="logo-mark">IB</div><div><b>IB<span>corporation</span></b><small>Superadmin konsoli</small></div></div>
+    <p class="mu sm">Katta ekran va boshqaruv paneli. Superadmin PIN kodini kiriting (server konsolida ko'rsatilgan, odatda <span class="mono">1234</span>).</p>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN kod" aria-label="PIN kod" required>
+    <button class="btn-pri" type="submit">Kirish</button>
+    <p id="loginErr" class="sm" style="color:#fca5a5" role="alert"></p>
+  </form>
+</section>
+
+<div id="app" hidden>
+  <header class="top">
+    <div class="logo"><div class="logo-mark">IB</div><div><b>IB<span>corporation</span></b><small>Xavfsizlik operatsion markazi · IAM laboratoriya</small></div></div>
+
+    <div class="modes" id="modes" role="group" aria-label="Kirish nazorati modeli"></div>
+
+    <div class="top-right">
+      <div class="kpi"><span class="mu xs">Ruxsat</span><b id="kAllow" style="color:var(--ok)">0</b></div>
+      <div class="kpi"><span class="mu xs">Rad</span><b id="kDeny" style="color:var(--no)">0</b></div>
+      <div class="kpi"><span class="mu xs">Xodimlar</span><b id="kPlayers">0</b></div>
+      <div class="clock" id="clock" title="Simulyatsiya soati">
+        <span class="mu xs" id="clockLbl">Real vaqt</span>
+        <b id="clockVal">--:--</b>
+      </div>
+    </div>
+  </header>
+
+  <div class="ctrl">
+    <div class="row">
+      <span class="mu" id="ctrlClockIco"></span>
+      <label class="mu sm" for="hourRange">Soat:</label>
+      <input id="hourRange" type="range" min="0" max="23" step="1" aria-label="Simulyatsiya soati">
+      <div class="seg" id="quickHours">
+        <button data-h="9">09:00</button><button data-h="13">13:00</button><button data-h="21">21:00</button><button data-h="3">03:00</button><button data-real="1">Real</button>
+      </div>
+    </div>
+    <div class="row wrap">
+      <button id="btnLock" class="btn-sm"></button>
+      <button id="btnInsider" class="btn-sm"></button>
+      <button id="btnReplay" class="btn-sm"></button>
+      <span class="sess">Kod: <b class="mono" id="sessCode">----</b></span>
+    </div>
+  </div>
+
+  <div id="lockBanner" class="lock-banner" hidden>LOCKDOWN — xavfsizlik incidenti: barcha kirishlar to'xtatilgan (faqat xavfsizlik boshlig'i ishlaydi)</div>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="live" aria-selected="true">Jonli ofis</button>
+    <button role="tab" data-tab="policy">Siyosat (RBAC muharriri)</button>
+    <button role="tab" data-tab="audit">Audit jurnali</button>
+    <button role="tab" data-tab="analytics">Tahlil</button>
+    <button role="tab" data-tab="settings">Sozlamalar</button>
+  </nav>
+
+  <!-- JONLI -->
+  <main class="tab" id="tab-live">
+    <section class="panel roles-pane">
+      <div class="ph"><h3>Lavozimlar</h3><span class="mu xs grow" style="text-align:right">QR olish uchun bosing</span></div>
+      <div class="pb col" id="roleList"></div>
+    </section>
+
+    <section class="panel office">
+      <div class="ph"><h3>Ofis — xodimlar</h3><span class="grow"></span><span class="mu xs" id="onlineCount"></span></div>
+      <div class="pb" id="office"></div>
+    </section>
+
+    <section class="side">
+      <div class="panel alerts-pane">
+        <div class="ph"><h3>Shubhali faollik</h3><span class="grow"></span><span class="chip no" id="alertCount">0</span></div>
+        <div id="alerts" class="scroll-y"></div>
+      </div>
+      <div class="panel queue-pane" id="queuePane" hidden>
+        <div class="ph"><h3>Kirish so'rovlari</h3></div>
+        <div id="queue" class="scroll-y"></div>
+      </div>
+      <div class="panel feed-pane">
+        <div class="ph"><h3>Qarorlar oqimi</h3><span class="grow"></span><span class="mu xs" id="latency"></span></div>
+        <div id="feed" class="scroll-y"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- SIYOSAT -->
+  <main class="tab" id="tab-policy" hidden>
+    <section class="panel full">
+      <div class="ph"><h3>RBAC siyosati — jonli muharrir</h3><span class="grow"></span>
+        <span class="mu xs">To'q = to'g'ridan-to'g'ri berilgan · Xira = meros orqali · bosib yoqing/o'chiring (darhol kuchga kiradi)</span>
+        <button class="btn-sm" id="permReset">Boshlang'ich holat</button></div>
+      <div class="pb">
+        <div class="legend mu xs" id="permLegend"></div>
+        <div class="matrix-wrap"><table class="matrix" id="matrix"></table></div>
+      </div>
+    </section>
+    <section class="models" id="modelCards"></section>
+  </main>
+
+  <!-- AUDIT -->
+  <main class="tab" id="tab-audit" hidden>
+    <section class="panel full">
+      <div class="ph"><h3>Hash-zanjirli audit jurnali</h3><span class="grow"></span>
+        <button class="btn-ok btn-sm" id="auditVerify">Yaxlitlikni tekshirish</button>
+        <button class="btn-no btn-sm" id="auditTamper">Yozuvni buzish (demo)</button>
+        <button class="btn-sm" id="auditRestore">Tiklash</button>
+      </div>
+      <div class="pb">
+        <div id="verifyResult" class="verify"></div>
+        <p class="mu sm">Har bir yozuv: <span class="mono">hash = SHA-256(oldingi_hash + yozuv)</span>. Faqat qo'shish mumkin. Bitta yozuv o'zgartirilsa, uning hash'i mos kelmaydi va undan keyingi barcha yozuvlarga ishonib bo'lmaydi.</p>
+        <div class="audit-wrap"><table class="audit" id="auditTable"></table></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- TAHLIL -->
+  <main class="tab" id="tab-analytics" hidden>
+    <section class="panel">
+      <div class="ph"><h3>Least privilege bali</h3></div>
+      <div class="pb"><p class="mu sm" style="margin-top:0">Rolga berilgan ruxsatlardan qanchasi haqiqatda ishlatildi. Past foiz — ortiqcha huquq berilgan (haqiqiy IAM auditlarida "access review" asosi).</p><div id="lp"></div></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h3>Resurslar issiqlik xaritasi</h3></div>
+      <div class="pb" id="heat"></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h3>Ulashishlar (DAC — ACL)</h3></div>
+      <div class="pb" id="aclList"></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h3>To'lovlar (SoD)</h3></div>
+      <div class="pb" id="payList"></div>
+    </section>
+  </main>
+
+  <!-- SOZLAMALAR -->
+  <main class="tab" id="tab-settings" hidden>
+    <section class="panel">
+      <div class="ph"><h3>QR kod manzili</h3></div>
+      <div class="pb col">
+        <p class="mu sm" style="margin:0">Talabalar telefoni shu manzilni ochadi. Telefonlar va shu kompyuter <b>bitta Wi‑Fi</b> tarmog'ida bo'lishi kerak. Agar QR ochilmasa — boshqa adapterni tanlang.</p>
+        <select id="baseUrl" aria-label="Asosiy manzil"></select>
+        <p class="mu xs" style="margin:0">Windows birinchi marta "Firewall" ruxsatini so'rasa — <b>Private networks</b> uchun ruxsat bering.</p>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h3>Dars sessiyasi</h3></div>
+      <div class="pb col">
+        <p class="mu sm" style="margin:0">Yangi sessiya: hamma xodimlar chiqariladi, jurnal tozalanadi, yangi kod yaratiladi.</p>
+        <div class="row wrap"><button class="btn-no" id="newSession">Yangi dars boshlash</button><button id="logout">Chiqish</button></div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="ph"><h3>Dars ssenariysi (tavsiya)</h3></div>
+      <div class="pb">
+        <ol class="sm steps">
+          <li>Har bir lavozimni bosib, QR orqali talabalarni xodim qiling (ustozni — Bosh direktor).</li>
+          <li><b>RBAC</b> rejimida hujjatlarni ochishga harakat qilishsin — "Nega?" panelini muhokama qiling.</li>
+          <li><b>MAC</b> ga o'ting: Bosh direktor yangiliklarga yoza olmaydi ("pastga yozish taqiqlangan").</li>
+          <li><b>Gibrid</b>: soatni 21:00 ga o'tkazing — hamma rad etiladi; CISO navbatchi bo'lgani uchun ishlaydi.</li>
+          <li>Buxgalter to'lov yaratsin, o'zi tasdiqlashga urinsin — SoD.</li>
+          <li>"Insider hujum"ni ishga tushiring, alertlarni ko'ring, xodimni bo'shating (leaver).</li>
+          <li>Audit: yozuvni buzing → tekshiring → zanjir qizil.</li>
+          <li>Tahlil: least privilege bali — qaysi rolga ortiqcha huquq berilgan?</li>
+        </ol>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div id="joinFx" class="join-fx" hidden></div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/js/common.js"></script>
+<script src="/js/monitor.js"></script>
+</body>
+</html>

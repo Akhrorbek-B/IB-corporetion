@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>IBcorporation — IAM amaliy laboratoriyasi</title>
+<link rel="stylesheet" href="/css/app.css">
+<style>
+.wrap{max-width:1080px;margin:0 auto;padding:28px 20px 60px}
+.hero{padding:70px 0 40px}
+.hero h1{font-size:clamp(34px,5.6vw,62px);letter-spacing:-.03em;max-width:15ch}
+.hero h1 span{background:linear-gradient(90deg,var(--brand),var(--brand2));-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p{font-size:19px;color:var(--mu);max-width:60ch;margin:20px 0 32px}
+.cta{display:flex;gap:14px;flex-wrap:wrap}
+.cta a{display:inline-flex;align-items:center;gap:10px;text-decoration:none;font-weight:700;font-size:17px;padding:16px 24px;border-radius:14px;border:1px solid var(--ln2);color:var(--ink);background:var(--pan2)}
+.cta a.pri{background:linear-gradient(135deg,var(--brand),#2563eb);border-color:transparent;color:#fff;box-shadow:0 10px 30px rgba(59,130,246,.35)}
+.cta a:hover{transform:translateY(-2px)}
+.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:50px 0}
+.flow div{padding:16px;border-radius:14px;background:var(--pan);border:1px solid var(--ln);position:relative}
+.flow b{display:block;font:800 13px var(--mono);color:var(--brand2);margin-bottom:6px}
+.flow span{font-size:13px;color:var(--mu)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.grid .panel{padding:20px}.grid h3{font-size:17px;margin-bottom:8px}.grid p{margin:0;color:var(--mu);font-size:14px}
+footer{margin-top:50px;color:var(--mu2);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="logo"><div class="logo-mark">IB</div><div><b>IB<span>corporation</span></b><small>Foydalanuvchilarni boshqarish · amaliy laboratoriya</small></div></div>
+
+  <section class="hero">
+    <h1>Kompaniyada kirish nazorati <span>qanday ishlaydi</span></h1>
+    <p>Har bir talaba QR kod orqali IBcorporation xodimiga aylanadi va telefonida hujjatlarni ochishga, to'lovlarni tasdiqlashga, ma'lumot ulashishga urinadi. Katta ekranda esa xavfsizlik markazi hammasini real vaqtda ko'radi: kim, nimaga, qachon — va nega rad etildi.</p>
+    <div class="cta">
+      <a class="pri" href="/monitor">Katta ekran — o'qituvchi</a>
+      <a href="/join">Xodim sifatida kirish</a>
+    </div>
+  </section>
+
+  <div class="flow">
+    <div><b>1 · AUTH</b><span>Token tekshiruvi, qora ro'yxat</span></div>
+    <div><b>2 · PEP</b><span>Har bir so'rovni ushlaydi</span></div>
+    <div><b>3 · PIP</b><span>Atributlar: rol, bo'lim, soat, joy, qurilma</span></div>
+    <div><b>4 · PDP</b><span>DAC · MAC · RBAC · ABAC · Gibrid</span></div>
+    <div><b>5 · AUDIT</b><span>SHA-256 hash-zanjir</span></div>
+    <div><b>6 · SOC</b><span>Monitor va alertlar</span></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel"><h3>5 ta kirish nazorati modeli</h3><p>Bitta tugma bilan rejimni almashtiring va bir xil harakat turli modellarda qanday natija berishini ko'rsating.</p></div>
+    <div class="panel"><h3>"Nega?" paneli</h3><p>Har bir rad etishda talaba qaysi qoida — rol, bo'lim, vaqt, joylashuv yoki maxfiylik darajasi — to'sganini ko'radi.</p></div>
+    <div class="panel"><h3>Joiner · Mover · Leaver</h3><p>Ishga qabul, lavozim almashtirish va ishdan bo'shatish. Bo'shatilgan xodimning ekrani bir soniyada bloklanadi.</p></div>
+    <div class="panel"><h3>SoD va to'lovlar</h3><p>To'lovni yaratgan odam uni o'zi tasdiqlay olmaydi — vazifalar taqsimoti amalda.</p></div>
+    <div class="panel"><h3>Insider hujum</h3><p>Ketayotgan xodim kechasi uydan ma'lumot o'g'irlashga urinadi — alertlar ketma-ket yonadi.</p></div>
+    <div class="panel"><h3>O'zgarmas audit</h3><p>Jurnaldagi bitta yozuvni o'zgartiring va hash-zanjir qayerda uzilganini qizil rangda ko'rsating.</p></div>
+  </div>
+
+  <footer>IBcorporation — o'quv maqsadidagi uydirma kompaniya. Barcha ma'lumotlar soxta.</footer>
+</div>
+</body>
+</html>

@@ -1,0 +1,325 @@
+// IBcorporation — xodim terminali (talaba telefoni)
+// Muhim: brauzer hech narsani o'zi hal qilmaydi. Har bir tugma — REST so'rov → serverdagi PEP.
+const qs = new URLSearchParams(location.search);
+const CODE = (qs.get('c') || '').toUpperCase();
+const ROLE = qs.get('r') || '';
+let TOKEN = localStorage.getItem('ibc_tok') || '';
+let M = null;            // /api/me javobi
+let socket = null;
+let page = 'docs';
+let clockDelta = 0;
+let hist = JSON.parse(sessionStorage.getItem('ibc_hist') || '[]');
+let lastByRes = {};
+let INFO = null;
+let pickedRole = ROLE;
+
+const show = (id) => ['joinView', 'termView', 'blockedView'].forEach((v) => ($('#' + v).hidden = v !== id));
+const authed = (path, opts = {}) => api(path, { ...opts, token: TOKEN });
+
+// ------------------------------------------------------------ boshlanish
+async function boot() {
+  if (TOKEN) {
+    const r = await authed('/api/me');
+    if (r.ok) return enter(r.data);
+    if (r.data.error === 'terminated') return blocked({ text: 'Hisobingiz bloklandi' });
+    localStorage.removeItem('ibc_tok'); TOKEN = '';
+  }
+  showJoin();
+}
+
+async function showJoin() {
+  show('joinView');
+  const r = await api('/api/info');
+  INFO = r.data;
+  if (!CODE) {
+    $('#rolePick').innerHTML = `<div class="card"><b>QR kodni skanerlang</b><p class="mu sm" style="margin:6px 0 0">Katta ekrandagi lavozim QR kodini telefon kamerasi bilan skanerlang yoki sessiya kodini kiriting.</p></div>
+      <label class="sm mu" for="codeIn">Sessiya kodi</label><input id="codeIn" type="text" maxlength="6" autocomplete="off" style="text-transform:uppercase;letter-spacing:.2em;font-weight:800" placeholder="7F3K">`;
+  }
+  renderRolePick();
+}
+function renderRolePick() {
+  const box = $('#rolePick');
+  const keep = CODE ? '' : box.innerHTML.split('<!--roles-->')[0];
+  const role = INFO.roles.find((x) => x.id === ROLE);
+  if (role) {
+    const c = INFO.depts[role.dept].color;
+    box.innerHTML = keep + `<!--roles--><div class="rolepick" style="--dc:${c}"><div class="av">${esc(role.short)}</div><div><span class="mu xs">Sizning lavozimingiz</span><b>${esc(role.title)}</b><span class="sm" style="color:${c}">${esc(INFO.depts[role.dept].name)}</span><div class="mu xs" style="margin-top:4px">${esc(role.desc)}</div></div></div>`;
+    return;
+  }
+  box.innerHTML = keep + `<!--roles--><div class="sm mu" style="margin:6px 0 8px">Lavozimingizni tanlang</div><div class="rolegrid">${INFO.roles.map((x) => `<button type="button" data-role="${x.id}" aria-pressed="${pickedRole === x.id}" style="--dc:${INFO.depts[x.dept].color}">${esc(x.title)}<small>${esc(INFO.depts[x.dept].name)}</small></button>`).join('')}</div>`;
+}
+$('#rolePick').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-role]'); if (!b) return;
+  pickedRole = b.dataset.role;
+  $$('[data-role]').forEach((x) => x.setAttribute('aria-pressed', x === b));
+});
+$('#joinForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const code = CODE || ($('#codeIn')?.value || '').toUpperCase();
+  if (!pickedRole) { $('#joinErr').textContent = 'Lavozimni tanlang'; return; }
+  $('#joinBtn').disabled = true;
+  const r = await api('/api/join', { method: 'POST', body: { code, role: pickedRole, name: $('#nameIn').value } });
+  $('#joinBtn').disabled = false;
+  if (!r.ok) { $('#joinErr').textContent = r.data.message || 'Xatolik'; return; }
+  TOKEN = r.data.token;
+  localStorage.setItem('ibc_tok', TOKEN);
+  hist = []; sessionStorage.removeItem('ibc_hist');
+  window.history.replaceState(null, '', '/join');
+  const me = await authed('/api/me');
+  enter(me.data);
+});
+
+function enter(data) {
+  M = data;
+  clockDelta = M.config.simNow - Date.now();
+  show('termView');
+  renderNav();
+  renderAll();
+  connect();
+}
+
+function connect() {
+  if (socket) return;
+  socket = io({ auth: { token: TOKEN } });
+  socket.on('me', (d) => { M = d; clockDelta = M.config.simNow - Date.now(); renderAll(); });
+  socket.on('config', (c) => { Object.assign(M.config, c); clockDelta = c.simNow - Date.now(); renderHead(); renderCtx(); });
+  socket.on('decision', (ev) => {
+    hist.unshift({ ts: ev.ts, allow: ev.allow, res: ev.resName, act: ev.actionTitle, reason: ev.reason, mode: ev.mode });
+    hist = hist.slice(0, 40);
+    sessionStorage.setItem('ibc_hist', JSON.stringify(hist));
+    lastByRes[ev.res] = ev.allow;
+    if (page === 'me') renderPage();
+  });
+  socket.on('notify', (n) => {
+    toast(n.text, n.kind === 'deny' || n.kind === 'lockdown' ? 'no' : n.kind === 'ok' || n.kind === 'share' ? 'ok' : 'wa');
+    navigator.vibrate?.(n.kind === 'lockdown' ? [200, 80, 200] : 80);
+  });
+  socket.on('terminated', blocked);
+  socket.on('connect_error', async () => {
+    const r = await authed('/api/me');
+    if (r.data?.error === 'terminated') blocked({ text: 'Hisobingiz bloklandi' });
+    else if (r.status === 401) blocked({ text: 'Sessiya tugagan', ended: true });
+  });
+  setInterval(() => socket.connected && socket.emit('presence'), 20000);
+}
+
+function blocked(info = {}) {
+  closeSheet();
+  show('blockedView');
+  $('.lock-ico').innerHTML = icon('lock');
+  $('#blockedTitle').textContent = info.text || 'Hisobingiz bloklandi';
+  $('#blockedText').textContent = info.ended
+    ? 'Ustoz yangi dars sessiyasini boshladi. Katta ekrandagi yangi QR kodni skanerlang.'
+    : 'Siz ishdan bo\'shatildingiz (leaver). Kirish tokeningiz qora ro\'yxatga kiritildi, barcha sessiyalar uzildi va sizga ulashilgan huquqlar bekor qilindi.';
+  $('#blockedMeta').textContent = `${new Date().toLocaleTimeString('ru-RU')} · IBcorporation IAM`;
+  navigator.vibrate?.([300, 100, 300]);
+  $('#rejoin').hidden = !info.ended;
+  if (info.ended) { localStorage.removeItem('ibc_tok'); }
+  socket?.disconnect();
+}
+
+// ------------------------------------------------------------ chizish
+const deptCol = (d) => M.depts[d]?.color || '#94a3b8';
+
+function renderAll() { renderHead(); renderCtx(); renderPage(); }
+
+function renderHead() {
+  const me = M.me;
+  const c = deptCol(me.dept);
+  $('#meHead').style.setProperty('--dc', c);
+  $('#meHead').innerHTML = `<div class="av">${esc(initials(me.name))}</div>
+    <div class="t"><b>${esc(me.name)}</b><span>${esc(me.roleTitle)}</span></div>
+    <div class="r" id="clk"><span class="mu">Soat</span><b id="clkV">--:--</b></div>`;
+  $('#lockdown').hidden = !M.config.lockdown;
+  tick();
+}
+function tick() {
+  const el = $('#clkV'); if (!el || !M) return;
+  const d = new Date(Date.now() + clockDelta);
+  el.textContent = hhmm(d);
+  $('#clk').classList.toggle('night', d.getHours() < 9 || d.getHours() >= 18);
+}
+setInterval(tick, 1000);
+
+function renderCtx() {
+  const me = M.me;
+  const b = (f, v, ic, l) => `<button data-f="${f}" data-v="${v}" aria-pressed="${me[f] === v}">${icon(ic)}${l}</button>`;
+  $('#ctxBar').innerHTML = `
+    <div class="seg" aria-label="Joylashuv">${b('loc', 'office', 'office', 'Ofis')}${b('loc', 'home', 'home', 'Uy')}${b('loc', 'cafe', 'coffee', 'Kafe')}</div>
+    <div class="seg" aria-label="Qurilma">${b('device', 'corporate', 'laptop', 'Korp.')}${b('device', 'personal', 'phone', 'Shaxsiy')}</div>
+    <span class="chip mode-chip" title="${esc(M.config.modeTitle)}">${esc(M.config.mode === 'HYBRID' ? 'GIBRID' : M.config.mode)}</span>`;
+}
+$('#ctxBar').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-f]'); if (!b) return;
+  const r = await authed('/api/me/context', { method: 'POST', body: { [b.dataset.f]: b.dataset.v } });
+  if (r.ok) { M.me = r.data.me; renderCtx(); }
+});
+
+function renderNav() {
+  const items = { docs: ['file', 'Hujjatlar'], pay: ['cash', 'To\'lovlar'], share: ['share', 'Ulashish'], me: ['user', 'Profil'] };
+  $$('#bottomNav button').forEach((b) => { const [ic, l] = items[b.dataset.p]; b.innerHTML = `${icon(ic)}${l}`; b.toggleAttribute('aria-current', b.dataset.p === page); if (b.dataset.p === page) b.setAttribute('aria-current', 'page'); });
+}
+$('#bottomNav').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-p]'); if (!b) return;
+  page = b.dataset.p; renderNav(); renderPage(); window.scrollTo({ top: 0 });
+});
+
+function renderPage() {
+  const g = new Set(M.granted);
+  const P = $('#page');
+  if (page === 'docs') {
+    P.innerHTML = `<h2 class="pt">Korporativ hujjatlar</h2>
+      <p class="hint">Hujjatni bosing va amalni tanlang. Ko'k harflar — lavozimingizga (RBAC) berilgan huquqlar: <b class="mono">O</b>'qish, <b class="mono">Z</b> o'zgartirish, <b class="mono">X</b> o'chirish, <b class="mono">U</b>lashish. Lekin rejimga qarab boshqa qoidalar ham ishlaydi!</p>
+      <div class="docs">${M.resources.map((r) => {
+        const L = ['read', 'write', 'delete', 'share'].map((a, i) => `<i class="${g.has(`${r.id}:${a}`) ? 'y' : ''}">${'OZXU'[i]}</i>`).join('');
+        const last = lastByRes[r.id];
+        return `<button class="doc" data-res="${r.id}" style="--dc:${deptCol(r.dept)}"><span class="di">${icon(r.icon)}</span>
+          <span class="t"><b>${esc(r.name)}</b><span>${esc(M.depts[r.dept].name)} · ${levelChip(r.level, M.levels)}</span><span class="gr">${L}</span></span>
+          ${last === undefined ? '' : `<span class="last ${last ? 'ok' : 'no'}"></span>`}</button>`;
+      }).join('')}</div>`;
+  } else if (page === 'pay') {
+    const pend = M.payments.slice().reverse();
+    P.innerHTML = `<h2 class="pt">To'lovlar tizimi</h2>
+      <p class="hint">Vazifalar taqsimoti (SoD): to'lovni yaratgan odam uni o'zi tasdiqlay olmaydi. 50 mln so'mdan katta to'lovlarni faqat Bosh direktor tasdiqlaydi.</p>
+      <form class="card" id="payForm">
+        <div class="field"><label for="amt">Summa (so'm)</label><input id="amt" type="number" inputmode="numeric" min="1" placeholder="12000000" required></div>
+        <div class="field"><label for="purp">Maqsad</label><input id="purp" type="text" maxlength="60" placeholder="Ofis ijarasi, dekabr"></div>
+        <button class="btn-pri big" style="width:100%">${icon('send')} To'lov yaratish</button>
+      </form>
+      ${pend.length ? pend.map((p) => `<div class="card pay"><div class="grow"><b>${money(p.amount)} so'm</b><div class="sm">${esc(p.purpose)}</div><div class="mu xs">№${p.id} · yaratdi: ${esc(p.createdByName)}${p.approvedByName ? ` · tasdiqladi: ${esc(p.approvedByName)}` : ''}</div></div>
+        ${p.status === 'pending' ? `<button class="btn-ok" data-approve="${p.id}">${icon('check')} Tasdiqlash</button>` : '<span class="chip ok">tasdiqlangan</span>'}</div>`).join('') : '<div class="empty sm">Hali to\'lovlar yo\'q</div>'}`;
+    $('#payForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const r = await authed('/api/payments', { method: 'POST', body: { amount: $('#amt').value, purpose: $('#purp').value } });
+      openVerdict('To\'lov yaratish', r);
+    });
+  } else if (page === 'share') {
+    const res = M.resources;
+    P.innerHTML = `<h2 class="pt">Hujjatni ulashish (DAC)</h2>
+      <p class="hint">Hujjat egasi (yoki qayta ulashish huquqi borlar) uni hamkasbga ulasha oladi. Ulashish ACL yozuvi yaratadi — u DAC va Gibrid rejimlarida ishlaydi.</p>
+      <form class="card" id="shareForm">
+        <div class="field"><label for="shRes">Hujjat</label><select id="shRes">${res.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>
+        <div class="field"><label for="shTo">Kimga</label><select id="shTo">${M.colleagues.length ? M.colleagues.map((c) => `<option value="${c.id}">${esc(c.name)} — ${esc(c.roleTitle)}</option>`).join('') : '<option value="">Hali hamkasblar yo\'q</option>'}</select></div>
+        <label class="checkrow"><input type="checkbox" id="shR" checked> O'qish huquqi</label>
+        <label class="checkrow"><input type="checkbox" id="shW"> O'zgartirish huquqi</label>
+        <label class="checkrow"><input type="checkbox" id="shRe"> Qayta ulashishga ruxsat (can_reshare)</label>
+        <button class="btn-pri big" style="width:100%;margin-top:8px">${icon('share')} Ulashish</button>
+      </form>
+      <h2 class="pt">Men bilan ulashilganlar</h2>
+      ${M.sharedWithMe.length ? M.sharedWithMe.map((g) => `<div class="card"><b>${esc(g.resName)}</b><div class="mu sm">${esc(g.byName)} dan · ${g.actions.map((a) => esc(M.actions[a])).join(', ')}${g.canReshare ? ' · qayta ulasha olasiz' : ''}</div></div>`).join('') : '<div class="empty sm">Hech kim siz bilan hali hech narsa ulashmagan</div>'}`;
+    $('#shareForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const actions = [$('#shR').checked && 'read', $('#shW').checked && 'write'].filter(Boolean);
+      const r = await authed('/api/share', { method: 'POST', body: { resource: $('#shRes').value, to: $('#shTo').value, actions, canReshare: $('#shRe').checked } });
+      openVerdict('Ulashish', r);
+    });
+  } else {
+    const role = M.role;
+    const perms = [...g].map((x) => x.split(':')).map(([res, a]) => `<span class="chip" style="margin:0 4px 6px 0">${esc(M.resources.find((r) => r.id === res)?.name || 'To\'lovlar')} · ${esc(M.actions[a])}</span>`).join('');
+    P.innerHTML = `<h2 class="pt">Mening profilim</h2>
+      <div class="card kv2">
+        <span>Lavozim</span><b>${esc(role.title)}</b>
+        <span>Bo'lim</span><b>${esc(M.depts[role.dept].name)}</b>
+        <span>Ruxsat darajasi (MAC)</span><b>${levelBar(role.clearance)} ${esc(M.levels[role.clearance])}</b>
+        <span>Lavozim darajasi</span><b>${role.seniority}</b>
+        <span>Atributlar (ABAC)</span><b>${[role.crossDept && 'bo\'limlararo', role.readOnly && 'faqat o\'qish', M.me.onCall && 'navbatchi'].filter(Boolean).join(', ') || '—'}</b>
+      </div>
+      <h2 class="pt">Rolimga berilgan huquqlar (RBAC)</h2>
+      <div class="card">${perms || '<span class="mu">Yo\'q</span>'}${M.me.tempGrants.length ? `<div class="sm" style="margin-top:6px;color:var(--brand2)">${icon('key')} Vaqtinchalik: ${M.me.tempGrants.map((t) => `${esc(t.res)} · ${esc(M.actions[t.act])}`).join(', ')}</div>` : ''}</div>
+      ${M.myRequests.length ? `<h2 class="pt">Kirish so'rovlarim</h2>${M.myRequests.slice().reverse().map((r) => `<div class="card row"><span class="grow">${esc(r.resName)} · ${esc(M.actions[r.act])}</span><span class="chip ${r.status === 'approved' ? 'ok' : r.status === 'rejected' ? 'no' : 'wa'}">${r.status === 'approved' ? 'tasdiqlandi' : r.status === 'rejected' ? 'rad etildi' : 'kutilmoqda'}</span></div>`).join('')}` : ''}
+      <h2 class="pt">Mening harakatlarim</h2>
+      <div class="card" style="padding-top:4px;padding-bottom:4px">${hist.length ? hist.map((h) => `<div class="hist"><span class="chip ${h.allow ? 'ok' : 'no'}">${h.allow ? '✓' : '✕'}</span><span class="grow">${esc(h.res)} · ${esc(h.act)}${h.reason ? `<div class="mu xs">${esc(h.reason)}</div>` : ''}</span><span class="mu xs">${hhmm(new Date(h.ts))}</span></div>`).join('') : '<div class="empty sm">Hali hech narsa qilmadingiz</div>'}</div>
+      <button class="btn-ghost" id="leave" style="width:100%;margin-top:10px">${icon('logout')} Bu qurilmadan chiqish</button>`;
+    $('#leave').addEventListener('click', () => { localStorage.removeItem('ibc_tok'); location.href = '/join'; });
+  }
+}
+
+// To'lovni tasdiqlash
+$('#page').addEventListener('click', async (e) => {
+  const ap = e.target.closest('[data-approve]');
+  if (ap) { const r = await authed(`/api/payments/${ap.dataset.approve}/approve`, { method: 'POST' }); openVerdict('To\'lovni tasdiqlash', r); return; }
+  const d = e.target.closest('[data-res]');
+  if (d) openDoc(d.dataset.res);
+});
+
+// ------------------------------------------------------------ hujjat paneli
+let sheetRes = null;
+function openSheet(html) {
+  $('#sheet').innerHTML = `<div class="grab"></div>${html}`;
+  $('#sheet').hidden = false; $('#sheetBack').hidden = false;
+}
+function closeSheet() { $('#sheet').hidden = true; $('#sheetBack').hidden = true; sheetRes = null; }
+$('#sheetBack').addEventListener('click', closeSheet);
+
+function openDoc(resId) {
+  const r = M.resources.find((x) => x.id === resId);
+  sheetRes = resId;
+  openSheet(`<div class="row"><span class="di" style="color:${deptCol(r.dept)}">${icon(r.icon)}</span><div class="grow"><h3>${esc(r.name)}</h3><div class="mu sm">${esc(M.depts[r.dept].name)} · ${levelChip(r.level, M.levels)}</div></div><button class="x btn-ghost" id="sx" aria-label="Yopish">×</button></div>
+    <div class="acts">
+      <button data-act="read">${icon('eye')} O'qish</button>
+      <button data-act="write">${icon('edit')} O'zgartirish</button>
+      <button data-act="delete" class="btn-no">${icon('trash')} O'chirish</button>
+      <button data-go="share">${icon('share')} Ulashish</button>
+    </div>
+    <div id="verdict"></div>`);
+  $('#sx').addEventListener('click', closeSheet);
+}
+$('#sheet').addEventListener('click', async (e) => {
+  const a = e.target.closest('[data-act]');
+  if (a && sheetRes) {
+    $$('[data-act]', $('#sheet')).forEach((b) => (b.disabled = true));
+    const r = await authed('/api/access', { method: 'POST', body: { resource: sheetRes, action: a.dataset.act } });
+    $$('[data-act]', $('#sheet')).forEach((b) => (b.disabled = false));
+    if (r.status === 401) return handle401(r);
+    $('#verdict').innerHTML = verdictHtml(r, a.dataset.act);
+    navigator.vibrate?.(r.ok ? 40 : [80, 60, 80]);
+    $('#verdict').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    return;
+  }
+  const go = e.target.closest('[data-go]');
+  if (go) { const res = sheetRes; closeSheet(); page = 'share'; renderNav(); renderPage(); $('#shRes').value = res; return; }
+  const rq = e.target.closest('[data-request]');
+  if (rq) {
+    const [res, act] = rq.dataset.request.split(':');
+    const reason = $('#rqReason')?.value || '';
+    const r = await authed('/api/requests', { method: 'POST', body: { resource: res, action: act, reason } });
+    if (r.ok) { toast('So\'rov superadminga yuborildi. Katta ekranda ko\'rinadi.', 'ok'); rq.closest('.req').innerHTML = '<div class="mu sm">So\'rov yuborildi — javobni kuting.</div>'; }
+    else toast(r.data.message || 'Xato', 'no');
+  }
+});
+
+function handle401(r) {
+  if (r.data?.error === 'terminated') blocked({ text: 'Hisobingiz bloklandi' });
+  else blocked({ text: 'Sessiya tugagan', ended: true });
+}
+
+function verdictHtml(r, act) {
+  const d = r.data;
+  if (r.status === 429) return `<div class="verdict no"><div class="vh">${icon('alert')} Juda tez!</div><div class="sm">${esc(d.message)}</div></div>`;
+  if (!r.ok && d.allow === undefined) return `<div class="verdict no"><div class="vh">${icon('x')} Xato</div><div class="sm">${esc(d.message || '')}</div></div>`;
+  if (d.allow) {
+    const body = d.result?.kind === 'table'
+      ? `<div class="doc-body"><table class="doc">${d.result.rows.map((row, i) => `<tr>${row.map((c) => (i ? `<td>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table></div><div class="watermark">${esc(M.me.name)} · ${new Date().toLocaleString('ru-RU')} · IBcorporation</div>`
+      : `<div class="sm">${esc(d.result?.text || '')}</div>`;
+    return `<div class="verdict ok"><div class="vh">${icon('check')} Ruxsat berildi</div>${body}
+      <p class="why-t">Nega ruxsat berildi?</p><div class="why">${checksHtml(d.checks)}</div></div>`;
+  }
+  const canReq = sheetRes && ['read', 'write', 'delete'].includes(act);
+  return `<div class="verdict no"><div class="vh">${icon('lock')} Rad etildi</div>
+    <div class="sm">Rejim: <b>${esc(d.mode === 'HYBRID' ? 'Gibrid' : d.mode)}</b> · hal qiluvchi model: <b>${esc(d.decisive || '')}</b></div>
+    <p class="why-t">Nega? — har bir tekshiruv</p><div class="why">${checksHtml(d.checks)}</div>
+    ${canReq ? `<div class="req" style="margin-top:12px"><input id="rqReason" type="text" maxlength="120" placeholder="Nima uchun kerak? (ixtiyoriy)"><button class="btn-pri" style="width:100%;margin-top:8px" data-request="${sheetRes}:${act}">${icon('hand')} Ruxsat so'rash (superadmindan)</button></div>` : ''}
+  </div>`;
+}
+
+function openVerdict(title, r) {
+  if (r.status === 401) return handle401(r);
+  if (!r.ok && r.data.allow === undefined) { toast(r.data.message || 'Xato', 'no'); return; }
+  sheetRes = null;
+  openSheet(`<div class="row"><h3 class="grow">${esc(title)}</h3><button class="x btn-ghost" id="sx" aria-label="Yopish">×</button></div>${verdictHtml(r, '')}`);
+  $('#sx').addEventListener('click', closeSheet);
+  navigator.vibrate?.(r.ok ? 40 : [80, 60, 80]);
+}
+
+$('#rejoin').addEventListener('click', () => { localStorage.removeItem('ibc_tok'); location.href = '/join'; });
+boot();
