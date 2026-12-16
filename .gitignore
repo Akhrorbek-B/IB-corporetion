@@ -1,2 +1,9 @@
 node_modules
 .env
+cloudflared.exe
+tunnel-url.txt
+srv*.log
+tunnel.log
+online.log
+lt.log
+cf*.log

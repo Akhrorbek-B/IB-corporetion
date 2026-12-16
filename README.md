@@ -14,6 +14,18 @@ esa hammasi jonli ko'rinadi.
 so'rasa, "Private networks" uchun ruxsat bering. QR ochilmasa, Sozlamalar → "QR kod manzili" dan boshqa adapterni tanlang.
 Universitet Wi‑Fi qurilmalarni bir-biridan ajratib qo'ysa, telefoningizdan hotspot ulang.
 
+## Online rejim (istalgan joydan, internet orqali)
+Talabalar boshqa tarmoqdan yoki mobil internetdan ulanishi uchun **Cloudflare tunnel** ishlatiladi
+(ro'yxatdan o'tish shart emas):
+1. `cloudflared.exe` ni loyiha papkasiga qo'ying (rasmiy: https://github.com/cloudflare/cloudflared/releases → `cloudflared-windows-amd64.exe`).
+2. `start-online.bat` ni ikki marta bosing. U tunnelni ko'taradi va serverni ommaviy `https://…trycloudflare.com`
+   havolasi bilan ishga tushiradi. QR kodlar avtomatik shu havolaga ishora qiladi.
+3. Noutbuk yoniq va internetga ulangan turishi kerak.
+
+Agar `trycloudflare.com` havolasi ochilmasa (Cloudflare tomonidagi vaqtinchalik DNS kechikishi), bir-ikki daqiqadan so'ng
+qayta urinib ko'ring yoki oddiy `start.bat` (bitta Wi‑Fi) rejimidan foydalaning. `online.js` — tunnel va serverni
+birga boshqaradigan launcher.
+
 ## Arxitektura
 Har bir tugma REST so'rov bo'lib serverga boradi: auth (HMAC token + qora ro'yxat) → PEP → PIP → PDP → audit (SHA-256 hash-zanjir) → Socket.io → monitor.
 
