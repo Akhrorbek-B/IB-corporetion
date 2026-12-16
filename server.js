@@ -64,12 +64,14 @@ function randCode() {
 }
 function newSession() {
   const prevBase = S?.baseUrl;
+  if (S && S.attacks) for (const a of S.attacks.values()) if (a.timer) clearInterval(a.timer);
   S = {
     code: randCode(),
     startedAt: Date.now(),
     baseUrl: prevBase || candidateUrls()[0].url,
     config: { mode: 'HYBRID', timeOffset: 0, clockFrozen: false, lockdown: false },
     players: new Map(),
+    attacks: new Map(),
     acl: [],
     payments: [],
     requests: [],
@@ -120,6 +122,7 @@ function publicPlayer(p) {
     id: p.id, name: p.name, role: p.role, roleTitle: r.title, short: r.short, dept: r.dept, clearance: r.clearance,
     status: p.status, loc: p.loc, device: p.device, onCall: p.onCall, online: p.online, bot: !!p.bot,
     joinedAt: p.joinedAt, last: p.last, stats: p.stats, tempGrants: p.tempGrants.filter((g) => g.exp > Date.now()),
+    mfa: !!p.mfa, weak: pwStrength(p) <= 1, strength: pwStrength(p), compromised: !!p.compromised,
   };
 }
 function leastPrivilege() {
@@ -141,6 +144,7 @@ function snapshot() {
     acl: S.acl, payments: S.payments, requests: S.requests.slice(-40),
     alerts: S.alerts.slice(-40), audit: S.audit.entries.slice(-80), auditTotal: S.audit.entries.length,
     stats: S.stats, heat: S.heat, leastPrivilege: leastPrivilege(),
+    attacks: [...S.attacks.values()].filter((a) => a.status === 'running').map(attackView),
   };
 }
 let snapTimer = null;
@@ -155,7 +159,7 @@ function meView(p) {
     role: D.roleById(p.role),
     config: { mode: S.config.mode, modeTitle: policy.MODES[S.config.mode], lockdown: S.config.lockdown, ...simClock() },
     resources: D.RESOURCES.filter((r) => !r.system), levels: D.LEVELS, depts: D.DEPTS, actions: D.ACTIONS,
-    colleagues: [...S.players.values()].filter((x) => x.id !== p.id && x.status === 'active' && !x.bot).map((x) => ({ id: x.id, name: x.name, roleTitle: D.roleById(x.role).title })),
+    colleagues: [...S.players.values()].filter((x) => x.id !== p.id && x.status === 'active' && !x.bot).map((x) => ({ id: x.id, name: x.name, roleTitle: D.roleById(x.role).title, mfa: !!x.mfa, weak: pwStrength(x) <= 1, compromised: !!x.compromised })),
     payments: S.payments.slice(-20),
     sharedWithMe: S.acl.filter((g) => g.grantee === p.id),
     myRequests: S.requests.filter((r) => r.playerId === p.id).slice(-10),
@@ -285,6 +289,7 @@ app.post('/api/join', (req, res) => {
   const p = {
     id: nextId(), name, role, status: 'active', loc: 'office', device: 'corporate', onCall: !!r.onCall,
     joinedAt: Date.now(), online: false, tempGrants: [], last: null, stats: { allow: 0, deny: 0 },
+    password: '1234', mfa: false, compromised: false,
   };
   S.players.set(p.id, p);
   S.audit.append({ actor: name, actorId: p.id, role, action: 'joiner', result: 'info', model: 'IGA', reason: `Yangi xodim ishga qabul qilindi: ${r.title} (onboarding)` });
@@ -448,6 +453,7 @@ app.post('/api/admin/players/:id/terminate', authAdmin, (req, res) => {
   p.status = 'terminated';
   S.blacklist.add(p.id);
   p.tempGrants = [];
+  for (const a of S.attacks.values()) if (a.attackerId === p.id || a.targetId === p.id) endAttack(a, 'ended');
   const revoked = S.acl.filter((g) => g.grantee === p.id).length;
   S.acl = S.acl.filter((g) => g.grantee !== p.id);
   S.audit.append({ actor: 'superadmin', action: 'leaver', result: 'info', model: 'IGA', reason: `${p.name} ishdan bo'shatildi: token qora ro'yxatga kiritildi, sessiya uzildi, ${revoked} ta ACL huquqi bekor qilindi` });
@@ -471,6 +477,7 @@ app.post('/api/admin/players/:id/restore', authAdmin, (req, res) => {
 app.post('/api/admin/players/:id/kick', authAdmin, (req, res) => {
   const p = S.players.get(Number(req.params.id));
   if (!p) return bad(res, 'Xodim topilmadi', 404);
+  for (const a of S.attacks.values()) if (a.attackerId === p.id || a.targetId === p.id) endAttack(a, 'ended');
   S.players.delete(p.id);
   S.blacklist.add(p.id);
   io.to(`p:${p.id}`).emit('terminated', { text: 'Siz sessiyadan chiqarildingiz', name: p.name });
@@ -542,6 +549,7 @@ app.post('/api/admin/scenario/insider', authAdmin, (req, res) => {
   const p = {
     id: nextId(), name: 'Jasur (ketayotgan xodim)', role: 'developer', status: 'active', loc: 'home', device: 'personal', onCall: false,
     joinedAt: Date.now(), online: true, tempGrants: [], last: null, stats: { allow: 0, deny: 0 }, bot: true,
+    password: 'qwerty', mfa: false, compromised: false,
   };
   S.players.set(p.id, p);
   S.audit.append({ actor: p.name, actorId: p.id, role: p.role, action: 'login', result: 'info', model: 'AUTH', reason: 'VPN orqali uydan kirish, shaxsiy noutbuk' });
@@ -563,6 +571,120 @@ app.post('/api/admin/scenario/insider', authAdmin, (req, res) => {
   };
   setTimeout(tick, 800);
   ok(res, { id: p.id });
+});
+
+// ---------------------------------------------------------------- Kiberhujum / himoya (incident response demosi)
+// Parol kuchi 1..4 (MFA=5). Zaif parol tez buziladi, kuchli — sekin, MFA — umuman buzilmaydi.
+const BREACH_MS = { 1: 9000, 2: 18000, 3: 30000, 4: 45000 };
+function pwStrength(p) {
+  if (p.mfa) return 5;
+  const pw = String(p.password || '');
+  let s = 0;
+  if (pw.length >= 6) s++;
+  if (pw.length >= 10) s++;
+  if (/[a-z]/.test(pw) && /[A-Z]/.test(pw)) s++;
+  if (/\d/.test(pw)) s++;
+  if (/[^a-zA-Z0-9]/.test(pw)) s++;
+  return Math.max(1, Math.min(4, s || 1));
+}
+function attackView(a) {
+  return {
+    id: a.id, attackerId: a.attackerId, attackerName: a.attackerName, attackerRole: a.attackerRole,
+    attackerRoleTitle: D.roleById(a.attackerRole)?.title || a.attackerRole,
+    targetId: a.targetId, targetName: a.targetName, progress: Math.round(a.progress), status: a.status, startedAt: a.startedAt,
+  };
+}
+function emitAttack(a, ev, extra) {
+  const v = { ...attackView(a), ...extra };
+  io.to('monitor').emit(ev, v);
+  io.to(`p:${a.targetId}`).emit(ev, v);
+  io.to(`p:${a.attackerId}`).emit(ev, v);
+}
+function endAttack(a, status, extra) {
+  if (a.timer) { clearInterval(a.timer); a.timer = null; }
+  a.status = status;
+  emitAttack(a, 'attack:end', extra);
+  setTimeout(() => S.attacks.delete(a.id), 1500);
+  pushMonitor();
+}
+function defendPlayer(p, how) {
+  let n = 0;
+  for (const a of S.attacks.values()) {
+    if (a.targetId === p.id && a.status === 'running') {
+      n++;
+      endAttack(a, 'defended', { how });
+      io.to(`p:${a.attackerId}`).emit('notify', { kind: 'deny', text: `${p.name} ${how === 'mfa' ? 'MFA yoqdi' : 'parolini o\'zgartirdi'} — hujumingiz muvaffaqiyatsiz tugadi` });
+      S.audit.append({ actor: p.name, actorId: p.id, role: p.role, action: 'defense', resource: null, result: 'allow', model: 'SEC', reason: `Hujum qaytarildi: ${how === 'mfa' ? 'MFA yoqildi' : 'parol o\'zgartirildi'} (hujumchi: ${a.attackerName})` });
+    }
+  }
+  return n;
+}
+function breach(a) {
+  const target = S.players.get(a.targetId);
+  if (!target) { endAttack(a, 'ended'); return; }
+  target.compromised = true;
+  const loot = D.RESOURCES.find((r) => r.owner === target.role && !r.system) || D.RESOURCES.find((r) => !r.system);
+  const lootData = { name: loot.name, rows: (D.CONTENT[loot.id] || [['Ma\'lumot'], ['(maxfiy)']]).slice(0, 3) };
+  S.audit.append({ actor: a.attackerName, actorId: a.attackerId, role: a.attackerRole, action: 'account:breach', resource: loot.id, result: 'breach', model: 'SEC', reason: `${target.name} hisobi buzib ochildi (zaif parol) — "${loot.name}" o'g'irlandi` });
+  raiseAlert('breach', target, `KRITIK: ${target.name} hisobi ${a.attackerName} tomonidan buzib ochildi! Zaif parol sabab — "${loot.name}" o'g'irlandi.`, 'high');
+  endAttack(a, 'breached', { loot: lootData });
+  io.to(`p:${a.attackerId}`).emit('breach:loot', { targetName: target.name, loot: lootData });
+  io.to(`p:${target.id}`).emit('compromised', { attacker: a.attackerName });
+  pushPlayer(target);
+  everyone();
+}
+
+app.post('/api/attack', authPlayer, (req, res) => {
+  const p = req.player;
+  const target = S.players.get(Number(req.body.target));
+  if (!target || target.status !== 'active') return bad(res, 'Nishon topilmadi');
+  if (target.id === p.id) return bad(res, 'O\'zingizga hujum qila olmaysiz');
+  if ([...S.attacks.values()].some((a) => a.attackerId === p.id && a.status === 'running')) return bad(res, 'Sizda allaqachon faol hujum bor — tugashini kuting');
+  raiseAlert('brute-force', target, `${p.name} (${D.roleById(p.role).title}) "${target.name}" hisobiga parol tanlash (brute-force) hujumini boshladi`, 'high');
+  S.audit.append({ actor: p.name, actorId: p.id, role: p.role, action: 'attack:bruteforce', resource: null, result: 'alert', model: 'SEC', reason: `Nishon: ${target.name}` });
+  if (target.mfa) {
+    const a = { id: nextId(), attackerId: p.id, attackerName: p.name, attackerRole: p.role, targetId: target.id, targetName: target.name, progress: 0, status: 'blocked', startedAt: Date.now() };
+    io.to(`p:${target.id}`).emit('attack:blocked', { attacker: p.name });
+    io.to('monitor').emit('attack:start', attackView(a));
+    setTimeout(() => io.to('monitor').emit('attack:end', attackView(a)), 1500);
+    return res.json({ ok: true, blocked: true, message: 'Nishon MFA bilan himoyalangan — hujum imkonsiz. Mana MFA ning kuchi!' });
+  }
+  const st = pwStrength(target);
+  const a = { id: nextId(), attackerId: p.id, attackerName: p.name, attackerRole: p.role, targetId: target.id, targetName: target.name, progress: 0, status: 'running', startedAt: Date.now(), breachMs: BREACH_MS[st] };
+  S.attacks.set(a.id, a);
+  emitAttack(a, 'attack:start');
+  io.to(`p:${target.id}`).emit('alarm', { attackId: a.id, attacker: p.name });
+  pushMonitor();
+  a.timer = setInterval(() => {
+    a.progress += (100 * 400) / a.breachMs;
+    if (a.progress >= 100) { a.progress = 100; breach(a); return; }
+    emitAttack(a, 'attack:progress');
+  }, 400);
+  res.json({ ok: true, attackId: a.id, targetName: target.name });
+});
+
+app.post('/api/me/password', authPlayer, (req, res) => {
+  const p = req.player;
+  const pw = String(req.body.password || '');
+  if (pw.length < 1) return bad(res, 'Parol kiriting');
+  if (pw.length > 64) return bad(res, 'Parol juda uzun');
+  p.password = pw;
+  const defended = defendPlayer(p, 'password');
+  const st = pwStrength(p);
+  if (p.compromised && st >= 3) p.compromised = false;
+  S.audit.append({ actor: p.name, actorId: p.id, role: p.role, action: 'password:change', resource: null, result: 'info', model: 'SEC', reason: `Parol o'zgartirildi (kuch: ${st}/4)` });
+  pushPlayer(p); pushMonitor();
+  res.json({ ok: true, strength: st, defended });
+});
+
+app.post('/api/me/mfa', authPlayer, (req, res) => {
+  const p = req.player;
+  p.mfa = !!req.body.on;
+  const defended = p.mfa ? defendPlayer(p, 'mfa') : 0;
+  if (p.mfa && p.compromised) p.compromised = false;
+  S.audit.append({ actor: p.name, actorId: p.id, role: p.role, action: p.mfa ? 'mfa:enable' : 'mfa:disable', resource: null, result: 'info', model: 'SEC', reason: p.mfa ? 'Ikki bosqichli tekshiruv (MFA) yoqildi' : 'MFA o\'chirildi' });
+  pushPlayer(p); pushMonitor();
+  res.json({ ok: true, mfa: p.mfa, defended });
 });
 
 // ---------------------------------------------------------------- sahifalar

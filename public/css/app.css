@@ -67,3 +67,9 @@ table.doc th{color:var(--mu);font-weight:700;font-size:12px;text-transform:upper
 .modal .mb{padding:18px 20px}
 .x{margin-left:auto;width:38px;padding:0;font-size:20px;line-height:1}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* Hujum progress bari (monitor + telefon umumiy) */
+.atk-bar{height:10px;background:var(--bg2);border:1px solid var(--ln);border-radius:99px;overflow:hidden}
+.atk-bar i{display:block;height:100%;background:linear-gradient(90deg,#f59e0b,#ef4444);transition:width .35s;border-radius:99px}
+.str-meter{display:flex;gap:5px;margin-top:8px}
+.str-meter i{flex:1;height:8px;border-radius:99px;transition:background .3s}

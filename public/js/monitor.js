@@ -11,6 +11,7 @@ let qrRole = undefined, qrModal = null;
 let drawer = null, drawerPid = null;
 let verifyState = null, fullAudit = null;
 let replaying = false;
+let attacks = new Map();
 
 const MODE_ORDER = ['DAC', 'MAC', 'RBAC', 'ABAC', 'HYBRID'];
 const MODE_LABEL = { DAC: ['DAC', 'Ixtiyoriy'], MAC: ['MAC', 'Majburiy'], RBAC: ['RBAC', 'Rolga oid'], ABAC: ['ABAC', 'Atributga oid'], HYBRID: ['GIBRID', 'Hammasi birga'] };
@@ -61,6 +62,13 @@ function connect() {
   socket.on('joined', onJoined);
   socket.on('terminated', (p) => toast(`${p.name} ishdan bo'shatildi — token bekor qilindi, sessiya uzildi`, 'no'));
   socket.on('request', (r) => toast(`Yangi kirish so'rovi: ${r.name} → ${r.resName}`, 'wa'));
+  socket.on('attack:start', (a) => { attacks.set(a.id, a); renderAttacks(); renderOffice(); toast(`⚡ ${a.attackerName} → ${a.targetName} hisobiga hujum boshladi`, 'wa'); });
+  socket.on('attack:progress', (a) => { attacks.set(a.id, a); renderAttacks(); });
+  socket.on('attack:end', (a) => {
+    attacks.delete(a.id); renderAttacks(); renderOffice();
+    if (a.status === 'breached') toast(`💥 ${a.targetName} hisobi buzildi! (${a.attackerName}) — zaif parol`, 'no');
+    else if (a.status === 'defended') toast(`🛡️ ${a.targetName} hujumni qaytardi (${a.how === 'mfa' ? 'MFA' : 'parol almashtirdi'})`, 'ok');
+  });
   socket.on('connect_error', (e) => { if (e.message === 'unauthorized') { localStorage.removeItem('ibc_admin'); location.reload(); } });
 }
 
@@ -68,10 +76,12 @@ function connect() {
 function setState(s) {
   ST = s;
   clockDelta = s.config.simNow - Date.now();
+  attacks = new Map((s.attacks || []).map((a) => [a.id, a]));
   renderHeader();
   renderRoles();
   renderOffice();
   renderAlerts();
+  renderAttacks();
   renderQueue();
   const tab = $('.tabs [aria-selected=true]').dataset.tab;
   if (tab === 'policy') renderPolicy();
@@ -187,19 +197,22 @@ function renderOffice() {
   const byDept = {};
   ps.forEach((p) => (byDept[p.dept] = byDept[p.dept] || []).push(p));
   const now = Date.now();
+  const atkA = new Set(), atkT = new Set();
+  attacks.forEach((a) => { if (a.status === 'running') { atkA.add(a.attackerId); atkT.add(a.targetId); } });
   let html = '';
   for (const d of Object.keys(ST.depts)) {
     if (!byDept[d]) continue;
     html += `<div class="zone" style="--dc:${deptColor(d)}"><div class="zone-h">${esc(ST.depts[d].name)} <span class="mu xs">${byDept[d].length}</span></div><div class="people">`;
     html += byDept[d].map((p) => {
       const f = flashes.get(p.id);
-      const cls = [p.status !== 'active' ? 'term' : '', p.bot ? 'bot' : '', !seenPlayers.has(p.id) ? 'new' : '', f && f.until > now ? f.cls : ''].join(' ');
+      const cls = [p.status !== 'active' ? 'term' : '', p.bot ? 'bot' : '', !seenPlayers.has(p.id) ? 'new' : '', f && f.until > now ? f.cls : '', atkT.has(p.id) ? 'under-attack' : '', atkA.has(p.id) ? 'attacking' : '', p.compromised ? 'compromised' : ''].join(' ');
       const unsafeLoc = p.loc !== 'office', unsafeDev = p.device !== 'corporate';
+      const secIco = p.compromised ? `<span title="Buzilgan hisob" style="color:var(--no)">${icon('unlock')}</span>` : p.mfa ? `<span title="MFA yoqilgan" style="color:var(--brand2)">${icon('shield')}</span>` : p.weak ? `<span title="Zaif parol" style="color:var(--wa)">${icon('key')}</span>` : '';
       const last = p.last ? `<span class="last ${p.last.allow ? 'ok' : 'no'}">${p.last.allow ? 'RUXSAT' : 'RAD'}</span>` : '';
       return `<button class="person ${cls}" data-pid="${p.id}" style="--dc:${deptColor(p.dept)}">
         <span class="av">${esc(initials(p.name))}<span class="dot ${p.online && p.status === 'active' ? 'on' : ''}"></span></span>
         <span class="t"><b>${esc(p.name)}</b><span>${esc(p.roleTitle)}</span>
-          <span class="ctx"><span class="${unsafeLoc ? 'warn' : ''}" title="Joylashuv">${icon(p.loc === 'office' ? 'office' : p.loc === 'home' ? 'home' : 'coffee')}</span><span class="${unsafeDev ? 'warn' : ''}" title="Qurilma">${icon(p.device === 'corporate' ? 'laptop' : 'phone')}</span>${p.onCall ? `<span title="Navbatchi">${icon('clock')}</span>` : ''}${p.tempGrants.length ? `<span title="Vaqtinchalik ruxsat" style="color:var(--brand2)">${icon('key')}</span>` : ''}<span class="xs mono" style="margin-left:auto"><span style="color:var(--ok)">${p.stats.allow}</span>/<span style="color:var(--no)">${p.stats.deny}</span></span></span>
+          <span class="ctx"><span class="${unsafeLoc ? 'warn' : ''}" title="Joylashuv">${icon(p.loc === 'office' ? 'office' : p.loc === 'home' ? 'home' : 'coffee')}</span><span class="${unsafeDev ? 'warn' : ''}" title="Qurilma">${icon(p.device === 'corporate' ? 'laptop' : 'phone')}</span>${p.onCall ? `<span title="Navbatchi">${icon('clock')}</span>` : ''}${secIco}${p.tempGrants.length ? `<span title="Vaqtinchalik ruxsat" style="color:var(--brand2)">${icon('key')}</span>` : ''}<span class="xs mono" style="margin-left:auto"><span style="color:var(--ok)">${p.stats.allow}</span>/<span style="color:var(--no)">${p.stats.deny}</span></span></span>
         </span>${last}</button>`;
     }).join('');
     html += '</div></div>';
@@ -241,6 +254,14 @@ function renderAlerts() {
   const a = ST.alerts.slice().reverse();
   $('#alertCount').textContent = a.length;
   $('#alerts').innerHTML = a.length ? a.map((x) => `<div class="alert ${x.severity} ${freshAlerts.has(x.id) ? 'fresh' : ''}">${icon('alert')}<div><div>${esc(x.text)}</div><div class="mu xs">${hhmmss(new Date(x.ts))} · ${esc(x.type)}</div></div></div>`).join('') : `<div class="empty sm">Hozircha tinch. Qoida: 1 daqiqada 3 ta rad, tungi urinish, xavfsiz bo'lmagan muhit, SoD buzilishi, bloklangan token.</div>`;
+}
+
+function renderAttacks() {
+  const list = [...attacks.values()].filter((a) => a.status === 'running');
+  $('#attackPane').hidden = !list.length;
+  if (!list.length) { $('#attacks').innerHTML = ''; return; }
+  $('#attackCount').textContent = list.length;
+  $('#attacks').innerHTML = list.map((a) => `<div class="atk-row"><div class="sm"><b>${esc(a.attackerName)}</b> <span class="mu">(${esc(a.attackerRoleTitle || '')})</span> → <b style="color:#fca5a5">${esc(a.targetName)}</b></div><div class="atk-bar"><i style="width:${a.progress}%"></i></div><div class="mu xs">${a.progress}% · parol tanlash (brute-force) hujumi</div></div>`).join('');
 }
 
 function renderQueue() {

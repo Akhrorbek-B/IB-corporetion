@@ -12,6 +12,8 @@ let hist = JSON.parse(sessionStorage.getItem('ibc_hist') || '[]');
 let lastByRes = {};
 let INFO = null;
 let pickedRole = ROLE;
+let underAttack = null;   // menga kelayotgan hujum
+let myAttack = null;      // men boshlagan hujum
 
 const show = (id) => ['joinView', 'termView', 'blockedView'].forEach((v) => ($('#' + v).hidden = v !== id));
 const authed = (path, opts = {}) => api(path, { ...opts, token: TOKEN });
@@ -94,6 +96,25 @@ function connect() {
     toast(n.text, n.kind === 'deny' || n.kind === 'lockdown' ? 'no' : n.kind === 'ok' || n.kind === 'share' ? 'ok' : 'wa');
     navigator.vibrate?.(n.kind === 'lockdown' ? [200, 80, 200] : 80);
   });
+  socket.on('alarm', ({ attacker }) => { underAttack = { attacker, progress: 0 }; renderOverlay(); navigator.vibrate?.([300, 120, 300, 120, 300]); });
+  socket.on('attack:start', (a) => {
+    if (a.targetId === M.me.id) { underAttack = { attacker: a.attackerName, progress: a.progress || 0 }; renderOverlay(); }
+    if (a.attackerId === M.me.id) { myAttack = a; if (page === 'sec') renderPage(); }
+  });
+  socket.on('attack:progress', (a) => {
+    if (a.targetId === M.me.id) { underAttack = { attacker: a.attackerName, progress: a.progress }; renderOverlay(); }
+    if (a.attackerId === M.me.id) { myAttack = a; if (page === 'sec') renderPage(); }
+  });
+  socket.on('attack:blocked', ({ attacker }) => toast(`${attacker} hisobingizga hujum qildi, lekin MFA sizni himoya qildi!`, 'ok'));
+  socket.on('attack:end', (a) => {
+    if (a.targetId === M.me.id) {
+      if (a.status === 'defended') { underAttack = null; renderOverlay(); toast('Hujum qaytarildi! Siz tezroq harakat qildingiz.', 'ok'); }
+      else if (a.status !== 'breached') { underAttack = null; renderOverlay(); }
+    }
+    if (a.attackerId === M.me.id) { myAttack = null; if (page === 'sec') renderPage(); }
+  });
+  socket.on('compromised', ({ attacker }) => { M.me.compromised = true; underAttack = { attacker, breached: true, progress: 100 }; renderOverlay(); navigator.vibrate?.([500, 150, 500]); });
+  socket.on('breach:loot', ({ targetName, loot }) => showLoot(targetName, loot));
   socket.on('terminated', blocked);
   socket.on('connect_error', async () => {
     const r = await authed('/api/me');
@@ -105,6 +126,7 @@ function connect() {
 
 function blocked(info = {}) {
   closeSheet();
+  underAttack = null; renderOverlay();
   show('blockedView');
   $('.lock-ico').innerHTML = icon('lock');
   $('#blockedTitle').textContent = info.text || 'Hisobingiz bloklandi';
@@ -156,7 +178,7 @@ $('#ctxBar').addEventListener('click', async (e) => {
 });
 
 function renderNav() {
-  const items = { docs: ['file', 'Hujjatlar'], pay: ['cash', 'To\'lovlar'], share: ['share', 'Ulashish'], me: ['user', 'Profil'] };
+  const items = { docs: ['file', 'Hujjatlar'], pay: ['cash', 'To\'lovlar'], share: ['share', 'Ulashish'], sec: ['shield', 'Xavfsizlik'], me: ['user', 'Profil'] };
   $$('#bottomNav button').forEach((b) => { const [ic, l] = items[b.dataset.p]; b.innerHTML = `${icon(ic)}${l}`; b.toggleAttribute('aria-current', b.dataset.p === page); if (b.dataset.p === page) b.setAttribute('aria-current', 'page'); });
 }
 $('#bottomNav').addEventListener('click', (e) => {
@@ -213,6 +235,8 @@ function renderPage() {
       const r = await authed('/api/share', { method: 'POST', body: { resource: $('#shRes').value, to: $('#shTo').value, actions, canReshare: $('#shRe').checked } });
       openVerdict('Ulashish', r);
     });
+  } else if (page === 'sec') {
+    renderSecurity(P);
   } else {
     const role = M.role;
     const perms = [...g].map((x) => x.split(':')).map(([res, a]) => `<span class="chip" style="margin:0 4px 6px 0">${esc(M.resources.find((r) => r.id === res)?.name || 'To\'lovlar')} · ${esc(M.actions[a])}</span>`).join('');
@@ -238,6 +262,15 @@ function renderPage() {
 $('#page').addEventListener('click', async (e) => {
   const ap = e.target.closest('[data-approve]');
   if (ap) { const r = await authed(`/api/payments/${ap.dataset.approve}/approve`, { method: 'POST' }); openVerdict('To\'lovni tasdiqlash', r); return; }
+  const atk = e.target.closest('[data-attack]');
+  if (atk) {
+    atk.disabled = true;
+    const r = await authed('/api/attack', { method: 'POST', body: { target: Number(atk.dataset.attack) } });
+    if (r.ok && r.data.blocked) toast(r.data.message, 'wa');
+    else if (r.ok) { myAttack = { targetName: r.data.targetName, progress: 0, attackerId: M.me.id }; toast(`Hujum boshlandi: ${r.data.targetName}. Nishon himoyalanmasa hisob buziladi.`, 'wa'); renderPage(); }
+    else { toast(r.data.message || 'Xato', 'no'); atk.disabled = false; }
+    return;
+  }
   const d = e.target.closest('[data-res]');
   if (d) openDoc(d.dataset.res);
 });
@@ -319,6 +352,72 @@ function openVerdict(title, r) {
   openSheet(`<div class="row"><h3 class="grow">${esc(title)}</h3><button class="x btn-ghost" id="sx" aria-label="Yopish">×</button></div>${verdictHtml(r, '')}`);
   $('#sx').addEventListener('click', closeSheet);
   navigator.vibrate?.(r.ok ? 40 : [80, 60, 80]);
+}
+
+// ------------------------------------------------------------ Xavfsizlik sahifasi (himoya + hujum)
+function renderSecurity(P) {
+  const me = M.me;
+  const st = me.mfa ? 5 : (me.strength || 1);
+  const names = ['', 'Juda zaif', 'Zaif', 'O\'rtacha', 'Kuchli', 'MFA himoyalangan'];
+  const cols = ['', '#ef4444', '#f59e0b', '#eab308', '#22c55e', '#22d3ee'];
+  const targets = M.colleagues;
+  P.innerHTML = `
+    <h2 class="pt">Mening himoyam</h2>
+    ${me.compromised ? `<div class="card" style="border-color:var(--no);background:var(--nobg)"><b style="color:#fca5a5">${icon('unlock')} Hisobingiz buzilgan!</b><p class="sm" style="margin:6px 0 0">Darhol kuchli parol qo'ying yoki MFA yoqing.</p></div>` : ''}
+    <div class="card">
+      <div class="row" style="justify-content:space-between"><span class="mu sm">Parol kuchi</span><b style="color:${cols[st]}">${names[st]}</b></div>
+      <div class="str-meter">${[1, 2, 3, 4, 5].map((i) => `<i style="background:${i <= st ? cols[st] : 'var(--ln2)'}"></i>`).join('')}</div>
+      <div class="field" style="margin-top:14px"><label for="newPw">Yangi parol</label><input id="newPw" type="text" autocomplete="off" placeholder="Masalan: K!ber2027#"></div>
+      <button class="btn-pri big" id="savePw" style="width:100%">${icon('key')} Parolni o'zgartirish</button>
+      <label class="checkrow" style="margin-top:14px"><input type="checkbox" id="mfaChk" ${me.mfa ? 'checked' : ''}> Ikki bosqichli tekshiruv (MFA) — parol tanlash hujumini butunlay to'xtatadi</label>
+    </div>
+    <h2 class="pt">Boshqa xodimga hujum (demo)</h2>
+    <p class="hint">O'quv demosi: zaif parolli hamkasbingizga "parol tanlash" (brute-force) hujumini boshlang. U tez orada parolini o'zgartirsa yoki MFA yoqsa — siz yutqazasiz. Ulgurmasa — hisob buziladi va ma'lumoti o'g'irlanadi.</p>
+    ${myAttack ? `<div class="card" style="border-color:var(--wa)"><b>${icon('target')} Hujum: ${esc(myAttack.targetName || '')}</b><div class="atk-bar" style="margin-top:8px"><i style="width:${myAttack.progress}%"></i></div><div class="mu sm" style="margin-top:6px">${Math.round(myAttack.progress)}% — nishon himoyalanmasa buziladi</div></div>` : ''}
+    <div class="docs">${targets.length ? targets.map((c) => `<div class="doc" style="--dc:${c.compromised ? '#ef4444' : c.mfa ? '#22d3ee' : c.weak ? '#ef4444' : '#eab308'}"><span class="di">${icon(c.mfa ? 'shield' : 'user')}</span><span class="t"><b>${esc(c.name)}</b><span>${esc(c.roleTitle)} · ${c.compromised ? 'buzilgan' : c.mfa ? 'MFA yoqilgan' : c.weak ? 'zaif parol' : 'o\'rtacha parol'}</span></span>${c.mfa ? '<span class="chip ok">himoyalangan</span>' : `<button class="btn-no btn-sm" data-attack="${c.id}">${icon('target')} Hujum</button>`}</div>`).join('') : '<div class="empty sm">Boshqa xodimlar yo\'q. Ustoz ko\'proq talabalarni qo\'shsin.</div>'}</div>`;
+  $('#savePw').addEventListener('click', async () => {
+    const pw = $('#newPw').value;
+    if (pw.length < 1) return toast('Parol kiriting', 'no');
+    const r = await authed('/api/me/password', { method: 'POST', body: { password: pw } });
+    if (r.ok) { M.me.strength = r.data.strength; M.me.compromised = r.data.strength >= 3 ? false : M.me.compromised; renderPage(); toast(r.data.defended ? 'Parol yangilandi — hujum qaytarildi!' : 'Parol yangilandi', 'ok'); }
+  });
+  $('#mfaChk').addEventListener('change', async (e) => {
+    const r = await authed('/api/me/mfa', { method: 'POST', body: { on: e.target.checked } });
+    if (r.ok) { M.me.mfa = r.data.mfa; if (r.data.mfa) M.me.compromised = false; renderPage(); toast(r.data.mfa ? 'MFA yoqildi — endi parol tanlash hujumi ishlamaydi' : 'MFA o\'chirildi', r.data.mfa ? 'ok' : 'wa'); }
+  });
+}
+
+function renderOverlay() {
+  const el = $('#attackOverlay');
+  if (!underAttack) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  const recover = `<div class="atk-recover"><input id="atkPw" type="text" autocomplete="off" placeholder="Yangi kuchli parol"><button class="btn-pri big" id="atkChange">${icon('key')} Parolni DARHOL o'zgartirish</button><button class="btn-ok big" id="atkMfa">${icon('shield')} MFA yoqish (eng ishonchli)</button></div>`;
+  if (underAttack.breached) {
+    el.className = 'atk-overlay breached';
+    el.innerHTML = `<div class="atk-card"><div class="atk-ico">${icon('unlock')}</div><h1>HISOBINGIZ BUZIB OCHILDI</h1><p><b>${esc(underAttack.attacker)}</b> zaif parolingizni topdi va ma'lumotlaringizni o'g'irladi.</p>${recover}<p class="atk-tip">Saboq: kuchli parol + MFA bu hujumning oldini olardi.</p></div>`;
+  } else {
+    el.className = 'atk-overlay';
+    el.innerHTML = `<div class="atk-card"><div class="atk-ico pulse">${icon('alert')}</div><h1>SIZGA HUJUM!</h1><p><b>${esc(underAttack.attacker)}</b> parolingizni topishga urinmoqda. Tez harakat qiling!</p><div class="atk-bar"><i style="width:${underAttack.progress}%"></i></div><div class="atk-pct">${Math.round(underAttack.progress)}%</div>${recover}</div>`;
+  }
+  $('#atkChange').addEventListener('click', async () => {
+    const pw = $('#atkPw').value || ('Kiber' + Math.random().toString(36).slice(2, 7) + '!2027');
+    const r = await authed('/api/me/password', { method: 'POST', body: { password: pw } });
+    if (r.ok) { M.me.compromised = false; M.me.strength = r.data.strength; underAttack = null; renderOverlay(); if (page === 'sec') renderPage(); toast('Parol o\'zgartirildi — hisobingiz himoyalandi!', 'ok'); }
+  });
+  $('#atkMfa').addEventListener('click', async () => {
+    const r = await authed('/api/me/mfa', { method: 'POST', body: { on: true } });
+    if (r.ok) { M.me.mfa = true; M.me.compromised = false; underAttack = null; renderOverlay(); if (page === 'sec') renderPage(); toast('MFA yoqildi — hisobingiz himoyalandi!', 'ok'); }
+  });
+}
+
+function showLoot(targetName, loot) {
+  openSheet(`<div class="row"><h3 class="grow">Hujum muvaffaqiyatli</h3><button class="x btn-ghost" id="sx" aria-label="Yopish">×</button></div>
+    <div class="verdict ok"><div class="vh">${icon('unlock')} ${esc(targetName)} hisobi buzildi</div>
+    <div class="sm">Zaif parol topildi. O'g'irlangan ma'lumot: <b>${esc(loot.name)}</b></div>
+    <div class="doc-body"><table class="doc">${loot.rows.map((row, i) => `<tr>${row.map((c) => (i ? `<td>${esc(c)}</td>` : `<th>${esc(c)}</th>`)).join('')}</tr>`).join('')}</table></div>
+    <p class="atk-tip" style="margin-top:10px;color:var(--mu)">Haqiqiy hayotda bu — jiddiy insidensiya. Shuning uchun kuchli parol va MFA majburiy.</p></div>`);
+  $('#sx').addEventListener('click', closeSheet);
+  navigator.vibrate?.(60);
 }
 
 $('#rejoin').addEventListener('click', () => { localStorage.removeItem('ibc_tok'); location.href = '/join'; });
